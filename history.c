@@ -114,8 +114,8 @@ static int record_change(History *history, int type, int index, uint64_t old_val
 void history_record_memory(uint64_t addr, uint8_t old_value, uint8_t new_value){
     if(active_history==NULL) return;
     if(memory_record_failed==1) return;
-    record_change(active_history,CHANGE_MEM,(int)addr,old_value,new_value);
-}
+    if(record_change(active_history,CHANGE_MEM,(int)addr,old_value,new_value)==0){
+    memory_record_failed=1;}}
 
 int history_execute_step(History *history, CPU *cpu){
     if(history==NULL||cpu==NULL||cpu->stat!=AOK) return 0;
@@ -130,7 +130,7 @@ int history_execute_step(History *history, CPU *cpu){
         before_regs[i]=cpu->reg[i];
     }
     capture_fields(cpu,before_fields);
-    History* active_history=history;
+    active_history=history;
     memory_record_failed=0;
     cpu_step(cpu);
     active_history=NULL;

@@ -184,7 +184,6 @@ int main(void)
     puts("[");
     int first = 1;
     while (cpu.stat == AOK) {
-        fetch(&cpu);
         cpu_step(&cpu);
         if (!first) puts(",");
         dump_state(&cpu);
