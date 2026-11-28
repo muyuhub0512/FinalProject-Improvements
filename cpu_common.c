@@ -1,3 +1,4 @@
+
 #include "cpu_common.h"
 
 #include <ctype.h>
@@ -6,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "history.h"
-
 
 uint64_t read_mem(CPU *cpu, uint64_t addr, unsigned size)
 {
@@ -27,12 +27,13 @@ void write_mem(CPU *cpu, uint64_t addr, unsigned size, uint64_t value)
         return;
     }
     for (unsigned i = 0; i < size; i++){
-        uint8_t old_value =cpu->memory[addr + i];
-        uint8_t new_value=(uint8_t)(value >> (8 * i));
+        uint8_t old_value = cpu->memory[addr + i];
+        uint8_t new_value = (uint8_t)(value >> (8 * i));
         history_record_memory(addr+i,old_value,new_value);
         cpu->memory[addr+i]=new_value;
+    }
 }
-}
+
 int check_cond(const CPU *cpu, int ifun)
 {
     switch (ifun) {
@@ -55,13 +56,6 @@ static int hex_digit(int c)
     return -1;
 }
 
-/*
- * Portable replacement for POSIX getline(): reads one line from `input` into
- * `*line`, keeping the terminating '\n' when present, and NUL-terminates it.
- * The buffer grows on demand, so lines of any length are supported.
- * Returns 1 when a line was read, 0 at end of file, and -1 when the buffer
- * could not be grown (out of memory).
- */
 static int read_line(char **line, size_t *capacity, FILE *input)
 {
     size_t length = 0;
@@ -142,8 +136,9 @@ static int64_t signed_value(uint64_t value)
 static void dump_state(const CPU *cpu)
 {
     static const char *names[] = {
-        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
-        "r8", "r9", "r10", "r11", "r12", "r13", "r14"
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp",
+        "rsi", "rdi", "r8", "r9", "r10", "r11",
+        "r12", "r13", "r14"
     };
     printf("{\"CC\":{\"ZF\":%d,\"SF\":%d,\"OF\":%d},\"MEM\":{",
            cpu->zf, cpu->sf, cpu->of);
@@ -153,24 +148,30 @@ static void dump_state(const CPU *cpu)
         for (unsigned i = 0; i < 8; i++)
             value |= (uint64_t)cpu->memory[addr + i] << (8 * i);
         if (value) {
-            printf("%s\"%u\":%" PRId64, first ? "" : ",", addr, signed_value(value));
+            printf("%s\"%u\":%" PRId64,
+                   first ? "" : ",", addr, signed_value(value));
             first = 0;
         }
     }
     printf("},\"PC\":%" PRIu64 ",\"REG\":{", cpu->pc);
     for (unsigned i = 0; i < 15; i++)
-        printf("%s\"%s\":%" PRId64, i ? "," : "", names[i], signed_value(cpu->reg[i]));
+        printf("%s\"%s\":%" PRId64,
+               i ? "," : "", names[i], signed_value(cpu->reg[i]));
     printf("},\"STAT\":%d}", cpu->stat);
 }
-void cpu_step(CPU *cpu){
+
+void cpu_step(CPU *cpu)
+{
     fetch(cpu);
-        if (cpu->stat == AOK) {
-            decode(cpu);
-            execute(cpu);
-            memory_stage(cpu);
-            write_back(cpu);
-            if (cpu->stat == AOK) update_pc(cpu);
-}}
+    if(cpu->stat==AOK){
+        decode(cpu);
+        execute(cpu);
+        memory_stage(cpu);
+        write_back(cpu);
+        if(cpu->stat==AOK)
+            update_pc(cpu);
+    }
+}
 
 static int parse_size(const char *text,size_t *out)
 {
@@ -273,7 +274,6 @@ static int output_history_result(const char *event,
         for(size_t i=trace_start;i<history->step_count;i++){
             if(i>trace_start)
                 putchar(',');
-
             dump_history_step(&history->steps[i]);
         }
         putchar(']');
@@ -290,23 +290,35 @@ static int output_history_error(const char *message)
     return fflush(stdout)==0&&!ferror(stdout);
 }
 
-static int run_history(CPU *cpu,size_t interval)
+static int run_history(CPU *cpu,size_t interval,int start_paused)
 {
     History history;
     if(!history_init(&history,interval)){
         output_history_error("Initialization failed");
         return 0;
     }
-    if(!run_history_until_stop(&history,cpu)){
-        output_history_error("Execution failed");
-        history_destroy(&history);
-        return 0;
+
+    if(start_paused){
+        if(!history_add_checkpoint(&history,cpu,0)){
+            output_history_error("Initial checkpoint failed");
+            history_destroy(&history);
+            return 0;
+        }
     }
+    else{
+        if(!run_history_until_stop(&history,cpu)){
+            output_history_error("Execution failed");
+            history_destroy(&history);
+            return 0;
+        }
+    }
+
     if(!output_history_result("ready",&history,cpu,
                               history.step_count,0,1)){
         history_destroy(&history);
         return 0;
     }
+
     char *line=NULL;
     size_t capacity=0;
     char command[32];
@@ -314,16 +326,52 @@ static int run_history(CPU *cpu,size_t interval)
     char extra[2];
     int status;
     int success=1;
+
     while((status=read_line(&line,&capacity,stdin))>0){
         int n=sscanf(line,"%31s %63s %1s",
                      command,argument,extra);
+
         if(n==1&&strcmp(command,"quit")==0){
             puts("{\"event\":\"quit\"}");
             if(fflush(stdout)!=0)
                 success=0;
-
             break;
         }
+
+        if(n==1&&(strcmp(command,"step")==0||
+                  strcmp(command,"run")==0)){
+            if(cpu->stat!=AOK){
+                if(!output_history_error("CPU is not running")){
+                    success=0;
+                    break;
+                }
+                continue;
+            }
+
+            size_t start=history.step_count;
+            int single_step=strcmp(command,"step")==0;
+            int executed;
+
+            if(single_step)
+                executed=history_execute_step(&history,cpu);
+            else
+                executed=run_history_until_stop(&history,cpu);
+
+            if(!executed){
+                output_history_error("Execution failed");
+                success=0;
+                break;
+            }
+
+            if(!output_history_result(command,&history,cpu,
+                                      history.step_count,start,1)){
+                success=0;
+                break;
+            }
+
+            continue;
+        }
+
         size_t target;
         if(n!=2||!parse_size(argument,&target)
                ||target>history.step_count){
@@ -333,6 +381,7 @@ static int run_history(CPU *cpu,size_t interval)
             }
             continue;
         }
+
         if(strcmp(command,"view")==0){
             CPU restored;
             if(!history_restore(&history,target,&restored)){
@@ -340,9 +389,9 @@ static int run_history(CPU *cpu,size_t interval)
                     success=0;
                     break;
                 }
-
                 continue;
             }
+
             if(!output_history_result("view",&history,
                                       &restored,target,0,0)){
                 success=0;
@@ -357,11 +406,13 @@ static int run_history(CPU *cpu,size_t interval)
                 }
                 continue;
             }
+
             if(!run_history_until_stop(&history,cpu)){
                 output_history_error("Execution failed");
                 success=0;
                 break;
             }
+
             if(!output_history_result("rewind",&history,cpu,
                                       history.step_count,target,1)){
                 success=0;
@@ -375,59 +426,80 @@ static int run_history(CPU *cpu,size_t interval)
             }
         }
     }
+
     if(status<0||ferror(stdin)||ferror(stdout))
         success=0;
+
     free(line);
     history_destroy(&history);
+
     return success;
 }
 
 int main(int argc,char *argv[])
 {
     int history_mode=0;
+    int start_paused=0;
     size_t interval=20;
     FILE *input=stdin;
+
     if(argc!=1){
-        if((argc!=3&&argc!=5)
-           ||strcmp(argv[1],"--history")!=0){
+        if((argc!=3&&argc!=5)||
+           (strcmp(argv[1],"--history")!=0&&
+            strcmp(argv[1],"--interactive")!=0)){
             fprintf(stderr,"Invalid arguments\n");
             return 1;
         }
+
         history_mode=1;
+        start_paused=strcmp(argv[1],"--interactive")==0;
+
         if(argc==5){
-            if(strcmp(argv[3],"--interval")!=0
-               ||!parse_size(argv[4],&interval)
-               ||interval==0){
+            if(strcmp(argv[3],"--interval")!=0||
+               !parse_size(argv[4],&interval)||
+               interval==0){
                 fprintf(stderr,"Invalid checkpoint interval\n");
                 return 1;
             }
         }
+
         input=fopen(argv[2],"r");
+
         if(input==NULL){
             perror("Opening program");
             return 1;
         }
     }
+
     CPU cpu={0};
     cpu.stat=AOK;
     cpu.zf=1;
     cpu.icode=I_NOP;
     cpu.rA=cpu.rB=RNONE;
+
     int result=load_program(&cpu,input);
+
     if(history_mode)
         fclose(input);
+
     if(result!=0)
         return 1;
+
     if(history_mode)
-        return run_history(&cpu,interval)?0:1;
+        return run_history(&cpu,interval,start_paused)?0:1;
+
     puts("[");
+
     int first=1;
+
     while(cpu.stat==AOK){
         cpu_step(&cpu);
         if(!first) puts(",");
         dump_state(&cpu);
         first=0;
     }
+
     puts("\n]");
+
     return ferror(stdout)?1:0;
 }
