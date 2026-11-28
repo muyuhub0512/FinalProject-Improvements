@@ -216,4 +216,23 @@ int history_restore(const History *history,size_t target,CPU *out){
     }
     *out=restored;
     return 1;
+}//任意历史时刻的cpu状态恢复
+
+static int history_truncate(History *history,size_t target){
+    if(history==0||target>history->step_count||history->interval==0||history->checkpoint_count==0) return 0;
+    if(target==0) history->step_count=0;
+    history->change_count=history->steps[target-1].change_start+history->steps[target-1].change_count;
+    history->step_count=target;
+    history->checkpoint_count=target/history->interval+1;
+    return 1;
+}//history截断
+
+int history_rewind(History *history,CPU *cpu,size_t target){
+    if(history==NULL||cpu==NULL) return 0;
+    CPU restored;
+    if(!history_restore(history,target,&restored)) return 0;
+    if(!history_truncate(history,target)) return 0;
+    *cpu=restored;
+    return 1;
 }
+
