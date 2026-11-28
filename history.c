@@ -11,7 +11,7 @@ int history_init(History *history, size_t interval){
     if(interval==0) return 0;
     history->interval=interval;
     return 1;
-}
+}//初始化
 void history_destroy(History *history){
     if(history==NULL) return;
     free(history->steps);
@@ -19,7 +19,7 @@ void history_destroy(History *history){
     free(history->checkpoints);
     *history=(History){0};
     return;
-}
+}//销毁
 
 int history_add_change(History *history, Change change)
 {
@@ -37,7 +37,7 @@ int history_add_change(History *history, Change change)
     }
     history->changes[history->change_count] = change;
     history->change_count++;
-    return 1;}
+    return 1;}//增加change
 
 int history_add_step(History *history, steprecord step){
     if(history==NULL) return 0;
@@ -53,7 +53,7 @@ int history_add_step(History *history, steprecord step){
     history->steps[history->step_count]=step;
     history->step_count++;
     return 1;
-}
+}//增加step
 
 int history_add_checkpoint(History *history, const CPU *cpu, size_t step){
     if(history==NULL) return 0;
@@ -71,7 +71,7 @@ int history_add_checkpoint(History *history, const CPU *cpu, size_t step){
     history->checkpoints[history->checkpoint_count].step=step;
     history->checkpoint_count++;
     return 1;
-}
+}//增加检查点
 
 static int get_flow_type(const CPU *cpu){
     if(cpu->stat==HLT) return FLOW_HALT;
@@ -82,7 +82,7 @@ static int get_flow_type(const CPU *cpu){
     if(cpu->icode==I_JMP&&cpu->ifun!=0&&cpu->cnd==1) return FLOW_JXX_TAKEN;
     if(cpu->icode==I_JMP&&cpu->ifun!=0&&cpu->cnd==0) return FLOW_JXX_NOT_TAKEN;
     return FLOW_NORMAL;
-}
+}//获取flow_type
 
 static void capture_fields(const CPU *cpu, uint64_t fields[])
 {
@@ -101,7 +101,7 @@ static void capture_fields(const CPU *cpu, uint64_t fields[])
     fields[FIELD_VALB]=cpu->valB;
     fields[FIELD_VALE]=cpu->valE;
     fields[FIELD_VALM]=cpu->valM;
-}
+}//把fields类型变为一个数组
 
 static int record_change(History *history, int type, int index, uint64_t old_value, uint64_t new_value){
     Change change;
@@ -109,18 +109,20 @@ static int record_change(History *history, int type, int index, uint64_t old_val
     change.index=index;
     change.delta=old_value^new_value;
     return history_add_change(history,change);
-}
+}//记录变化（增量）
 
 void history_record_memory(uint64_t addr, uint8_t old_value, uint8_t new_value){
     if(active_history==NULL) return;
     if(memory_record_failed==1) return;
     if(record_change(active_history,CHANGE_MEM,(int)addr,old_value,new_value)==0){
-    memory_record_failed=1;}}
+    memory_record_failed=1;}}//记录内存变化
 
 int history_execute_step(History *history, CPU *cpu){
-    if(history->interval==0) return 0;
     if(history==NULL||cpu==NULL||cpu->stat!=AOK) return 0;
-    if(history->checkpoint_count==0) history_add_checkpoint(history,cpu,0);
+    if(history->interval==0) return 0;//参数合法性检查
+    if(history->checkpoint_count==0){
+    if(history_add_checkpoint(history,cpu,0)==0)
+        return 0;}//保存初始检查点
     steprecord record={0};
     record.step=history->step_count+1;
     record.pc_before=cpu->pc;
@@ -131,28 +133,27 @@ int history_execute_step(History *history, CPU *cpu){
     for(int i=0;i<16;i++){
         before_regs[i]=cpu->reg[i];
     }
-    capture_fields(cpu,before_fields);
+    capture_fields(cpu,before_fields);//保存指令执行前状态
     active_history=history;
     memory_record_failed=0;
-    cpu_step(cpu);
+    cpu_step(cpu);//执行指令并捕获内存增量（写在write函数内部）
     active_history=NULL;
     if(memory_record_failed==1){
-        history->change_count=record.change_start;return 0;
-    }
+        history->change_count=record.change_start;return 0;}
     for(int i=0;i<16;i++){
-    int temp;
-    temp=record_change(history,CHANGE_REG,i,before_regs[i],cpu->reg[i]);
-    if(temp==0){
-        history->change_count=record.change_start;return 0;
-    }
-    }
+    if(record_change(history,CHANGE_REG,i,before_regs[i],cpu->reg[i])==0){
+    history->change_count=record.change_start;
+    return 0;}
+}
     capture_fields(cpu,after_fields);
     for(int i=0;i<FIELD_COUNT;i++){
-        int temp;
-        temp=record_change(history,CHANGE_FIELD,i,before_fields[i],after_fields[i]);
-        if(temp==0){
-        history->change_count=record.change_start;return 0;
-    }}
+        capture_fields(cpu,after_fields);}
+for(int i=0;i<FIELD_COUNT;i++){
+    if(record_change(history,CHANGE_FIELD,i,before_fields[i],after_fields[i])==0){
+        history->change_count=record.change_start;
+        return 0;
+    }
+}//计算并保存单步非内存增量
     record.pc_after=cpu->pc;
     record.change_count=history->change_count-record.change_start;
     if(record.pc_before>=MEM_SIZE){
@@ -164,13 +165,14 @@ int history_execute_step(History *history, CPU *cpu){
     record.flow_type=get_flow_type(cpu);
     if(history_add_step(history,record)==0){
     history->change_count=record.change_start;
-    return 0;}
-    if(history->step_count%history->interval==0) {
-        int temp=history_add_checkpoint(history,cpu,history->step_count);
-        if(!temp){
-            history->step_count--;
-            history->change_count=record.change_start;return 0;
-        }}
-    return 1;
+    return 0;}//完善并提交单步执行记录
+    if(history->step_count%history->interval==0){
+    if(history_add_checkpoint(history,cpu,history->step_count)==0){
+        history->step_count--;
+        history->change_count=record.change_start;
+        return 0;
+    }
+}
+return 1;//周期性检查点
 }
 
