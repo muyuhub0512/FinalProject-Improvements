@@ -118,7 +118,9 @@ void history_record_memory(uint64_t addr, uint8_t old_value, uint8_t new_value){
     memory_record_failed=1;}}
 
 int history_execute_step(History *history, CPU *cpu){
+    if(history->interval==0) return 0;
     if(history==NULL||cpu==NULL||cpu->stat!=AOK) return 0;
+    if(history->checkpoint_count==0) history_add_checkpoint(history,cpu,0);
     steprecord record={0};
     record.step=history->step_count+1;
     record.pc_before=cpu->pc;
@@ -163,6 +165,12 @@ int history_execute_step(History *history, CPU *cpu){
     if(history_add_step(history,record)==0){
     history->change_count=record.change_start;
     return 0;}
+    if(history->step_count%history->interval==0) {
+        int temp=history_add_checkpoint(history,cpu,history->step_count);
+        if(!temp){
+            history->step_count--;
+            history->change_count=record.change_start;return 0;
+        }}
     return 1;
 }
 
