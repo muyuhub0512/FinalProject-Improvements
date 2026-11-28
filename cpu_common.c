@@ -290,6 +290,162 @@ static int output_history_error(const char *message)
     return fflush(stdout)==0&&!ferror(stdout);
 }
 
+
+static void free_patches(Patch *patches, size_t count)
+{
+    for(size_t i=0;i<count;i++){
+        free((void *)patches[i].data);
+    }
+
+    free(patches);
+}
+
+static int handle_history_patch(
+    History *history, CPU *cpu, char *line)
+{
+    const char *separator=" \t\r\n";
+
+    strtok(line,separator);
+
+    char *token=strtok(NULL,separator);
+    size_t target;
+
+    if(!parse_size(token,&target)||
+       target>history->step_count){
+        return output_history_error("Invalid patch target");
+    }
+
+    Patch *patches=NULL;
+    size_t count=0;
+    size_t capacity=0;
+    const char *error=NULL;
+
+    while((token=strtok(NULL,separator))!=NULL){
+        char *colon=strchr(token,':');
+
+        if(colon==NULL){
+            error="Invalid patch format";
+            break;
+        }
+
+        *colon='\0';
+
+        size_t addr;
+
+        if(!parse_size(token,&addr)||addr>=MEM_SIZE){
+            error="Invalid patch address";
+            break;
+        }
+
+        const char *hex=colon+1;
+        size_t hex_length=strlen(hex);
+
+        if(hex_length==0||hex_length%2!=0){
+            error="Invalid patch length";
+            break;
+        }
+
+        size_t length=hex_length/2;
+
+        if(length>MEM_SIZE-addr){
+            error="Patch exceeds memory";
+            break;
+        }
+
+        if(count>0&&
+           addr<patches[count-1].addr+patches[count-1].length){
+            error="Overlapping or unordered patches";
+            break;
+        }
+
+        if(count==capacity){
+            size_t new_capacity=capacity==0?4:capacity*2;
+
+            Patch *temp=realloc(
+                patches,new_capacity*sizeof(Patch));
+
+            if(temp==NULL){
+                error="Out of memory";
+                break;
+            }
+
+            patches=temp;
+            capacity=new_capacity;
+        }
+
+        uint8_t *data=malloc(length);
+
+        if(data==NULL){
+            error="Out of memory";
+            break;
+        }
+
+        for(size_t i=0;i<length;i++){
+            int high=hex_digit(hex[2*i]);
+            int low=hex_digit(hex[2*i+1]);
+
+            if(high<0||low<0){
+                error="Invalid patch byte";
+                break;
+            }
+
+            data[i]=(uint8_t)((high<<4)|low);
+        }
+
+        if(error!=NULL){
+            free(data);
+            break;
+        }
+
+        patches[count].addr=addr;
+        patches[count].length=length;
+        patches[count].data=data;
+        count++;
+    }
+
+    if(error==NULL&&count==0)
+        error="Empty patch";
+
+    CPU restored;
+
+    if(error==NULL){
+        if(!history_restore(history,target,&restored))
+            error="Restore failed";
+        else if(restored.stat!=AOK)
+            error="Target CPU state is stopped";
+    }
+
+    if(error!=NULL){
+        free_patches(patches,count);
+        return output_history_error(error);
+    }
+
+    if(!history_rewind(history,cpu,target)){
+        free_patches(patches,count);
+        return output_history_error("Rewind failed");
+    }
+
+    int executed=history_execute_patched_step(
+        history,cpu,patches,count);
+
+    free_patches(patches,count);
+
+    if(!executed){
+        output_history_error("Patched execution failed");
+        return 0;
+    }
+
+    if(!run_history_until_stop(history,cpu)){
+        output_history_error("Execution failed");
+        return 0;
+    }
+
+    return output_history_result(
+        "patch",history,cpu,
+        history->step_count,target,1);
+}
+
+
 static int run_history(CPU *cpu,size_t interval,int start_paused)
 {
     History history;
@@ -371,7 +527,13 @@ static int run_history(CPU *cpu,size_t interval,int start_paused)
 
             continue;
         }
-
+        if(n>=1&&strcmp(command,"patch")==0){
+    if(!handle_history_patch(&history,cpu,line)){
+        success=0;
+        break;
+    }
+    continue;
+}
         size_t target;
         if(n!=2||!parse_size(argument,&target)
                ||target>history.step_count){

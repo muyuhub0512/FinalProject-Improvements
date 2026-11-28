@@ -11,6 +11,11 @@ typedef struct{
     uint64_t delta;//异或增量
 }Change;//变化
 typedef struct{
+    uint64_t addr;
+    size_t length;
+    const uint8_t *data;
+}Patch;
+typedef struct{
     int icode;
     int ifun;
     int flow_type;
@@ -45,6 +50,7 @@ int history_add_step(History *history, steprecord step);
 int history_add_checkpoint(History *history, const CPU *cpu, size_t step);
 void history_record_memory(uint64_t addr, uint8_t old_value, uint8_t new_value);
 int history_execute_step(History *history, CPU *cpu);
+int history_execute_patched_step(History *history, CPU *cpu,const Patch *patches, size_t patch_count);
 int history_restore(const History *history,size_t target,CPU *out);
 int history_rewind(History *history,CPU *cpu,size_t target);
 
