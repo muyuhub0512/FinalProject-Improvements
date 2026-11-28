@@ -381,3 +381,53 @@ static int run_history(CPU *cpu,size_t interval)
     history_destroy(&history);
     return success;
 }
+
+int main(int argc,char *argv[])
+{
+    int history_mode=0;
+    size_t interval=20;
+    FILE *input=stdin;
+    if(argc!=1){
+        if((argc!=3&&argc!=5)
+           ||strcmp(argv[1],"--history")!=0){
+            fprintf(stderr,"Invalid arguments\n");
+            return 1;
+        }
+        history_mode=1;
+        if(argc==5){
+            if(strcmp(argv[3],"--interval")!=0
+               ||!parse_size(argv[4],&interval)
+               ||interval==0){
+                fprintf(stderr,"Invalid checkpoint interval\n");
+                return 1;
+            }
+        }
+        input=fopen(argv[2],"r");
+        if(input==NULL){
+            perror("Opening program");
+            return 1;
+        }
+    }
+    CPU cpu={0};
+    cpu.stat=AOK;
+    cpu.zf=1;
+    cpu.icode=I_NOP;
+    cpu.rA=cpu.rB=RNONE;
+    int result=load_program(&cpu,input);
+    if(history_mode)
+        fclose(input);
+    if(result!=0)
+        return 1;
+    if(history_mode)
+        return run_history(&cpu,interval)?0:1;
+    puts("[");
+    int first=1;
+    while(cpu.stat==AOK){
+        cpu_step(&cpu);
+        if(!first) puts(",");
+        dump_state(&cpu);
+        first=0;
+    }
+    puts("\n]");
+    return ferror(stdout)?1:0;
+}
