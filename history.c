@@ -146,8 +146,6 @@ int history_execute_step(History *history, CPU *cpu){
     return 0;}
 }
     capture_fields(cpu,after_fields);
-    for(int i=0;i<FIELD_COUNT;i++){
-        capture_fields(cpu,after_fields);}
 for(int i=0;i<FIELD_COUNT;i++){
     if(record_change(history,CHANGE_FIELD,i,before_fields[i],after_fields[i])==0){
         history->change_count=record.change_start;
@@ -176,3 +174,46 @@ for(int i=0;i<FIELD_COUNT;i++){
 return 1;//周期性检查点
 }
 
+static void apply_field_change(CPU *cpu,int index,uint64_t delta)
+{
+    switch(index){
+        case FIELD_STAT: cpu->stat^=(int)delta;break;
+        case FIELD_ZF: cpu->zf^=(int)delta;break;
+        case FIELD_SF: cpu->sf^=(int)delta;break;
+        case FIELD_OF: cpu->of^=(int)delta;break;
+        case FIELD_ICODE: cpu->icode^=(int)delta;break;
+        case FIELD_IFUN: cpu->ifun^=(int)delta;break;
+        case FIELD_RA: cpu->rA^=(int)delta;break;
+        case FIELD_RB: cpu->rB^=(int)delta;break;
+        case FIELD_CND: cpu->cnd^=(int)delta;break;
+        case FIELD_VALC: cpu->valC^=delta;break;
+        case FIELD_VALP: cpu->valP^=delta;break;
+        case FIELD_VALA: cpu->valA^=delta;break;
+        case FIELD_VALB: cpu->valB^=delta;break;
+        case FIELD_VALE: cpu->valE^=delta;break;
+        case FIELD_VALM: cpu->valM^=delta;break;
+    }
+}
+
+static void apply_change(CPU *cpu,Change change){
+    switch(change.type){
+        case(CHANGE_REG):cpu->reg[change.index]^=change.delta;break;
+        case(CHANGE_MEM):cpu->memory[change.index]^=change.delta;break;
+        case(CHANGE_FIELD):apply_field_change(cpu,change.index,change.delta);break;
+    }}//恢复一条change记录
+
+int history_restore(const History *history,size_t target,CPU *out){
+    if(history==NULL||out==NULL||target>history->step_count||history->checkpoint_count==0||history->interval==0) return 0;
+    size_t checkpoint_index=target/history->interval;
+    CPU restored=history->checkpoints[checkpoint_index].state;
+    size_t start=history->checkpoints[checkpoint_index].step;
+    for(int i=start;i<target;i++){
+        steprecord record=history->steps[i];
+        for(int k=0;k<record.change_count;k++){
+            apply_change(&restored,history->changes[record.change_start+k]);
+        }
+        restored.pc=record.pc_after;
+    }
+    *out=restored;
+    return 1;
+}

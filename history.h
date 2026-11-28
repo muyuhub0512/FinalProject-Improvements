@@ -45,6 +45,7 @@ int history_add_step(History *history, steprecord step);
 int history_add_checkpoint(History *history, const CPU *cpu, size_t step);
 void history_record_memory(uint64_t addr, uint8_t old_value, uint8_t new_value);
 int history_execute_step(History *history, CPU *cpu);
+int history_restore(const History *history,size_t target,CPU *out);
 
 #endif
 
