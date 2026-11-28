@@ -301,7 +301,7 @@ static void free_patches(Patch *patches, size_t count)
 }
 
 static int handle_history_patch(
-    History *history, CPU *cpu, char *line)
+    History *history, CPU *cpu, char *line, int single_step)
 {
     const char *separator=" \t\r\n";
 
@@ -435,13 +435,13 @@ static int handle_history_patch(
         return 0;
     }
 
-    if(!run_history_until_stop(history,cpu)){
+    if(!single_step&&!run_history_until_stop(history,cpu)){
         output_history_error("Execution failed");
         return 0;
     }
 
     return output_history_result(
-        "patch",history,cpu,
+        single_step?"patch_step":"patch",history,cpu,
         history->step_count,target,1);
 }
 
@@ -527,8 +527,8 @@ static int run_history(CPU *cpu,size_t interval,int start_paused)
 
             continue;
         }
-        if(n>=1&&strcmp(command,"patch")==0){
-    if(!handle_history_patch(&history,cpu,line)){
+        if(n>=1&&(strcmp(command,"patch")==0||strcmp(command,"patch_step")==0)){
+    if(!handle_history_patch(&history,cpu,line,strcmp(command,"patch_step")==0)){
         success=0;
         break;
     }
@@ -556,6 +556,20 @@ static int run_history(CPU *cpu,size_t interval,int start_paused)
 
             if(!output_history_result("view",&history,
                                       &restored,target,0,0)){
+                success=0;
+                break;
+            }
+        }
+        else if(strcmp(command,"rewind_pause")==0){
+            if(!history_rewind(&history,cpu,target)){
+                if(!output_history_error("Rewind failed")){
+                    success=0;
+                    break;
+                }
+                continue;
+            }
+            if(!output_history_result("rewind_pause",&history,cpu,
+                                      target,target,1)){
                 success=0;
                 break;
             }

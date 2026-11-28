@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Y86-64 | CPU Simulator</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="cpu-icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></symbol>
+<symbol id="file-icon" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h7"/></symbol>
+<symbol id="upload-icon" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
+<symbol id="edit-icon" viewBox="0 0 24 24"><path d="m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+<symbol id="start-icon" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></symbol>
+<symbol id="previous-icon" viewBox="0 0 24 24"><path d="M5 5v14m14-13-10 6 10 6z"/></symbol>
+<symbol id="next-icon" viewBox="0 0 24 24"><path d="M19 5v14M5 6l10 6-10 6z"/></symbol>
+<symbol id="end-icon" viewBox="0 0 24 24"><path d="M20 5v14M3 6l8 6-8 6zM11 6l8 6-8 6z"/></symbol>
+<symbol id="play-icon" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+<symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14"/></symbol>
+<symbol id="rerun-icon" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6m2-2 6 4-6 4z"/></symbol>
+<symbol id="chevron-icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+</defs></svg>
+<header class="topbar"><div class="brand"><span class="brand-icon"><svg><use href="#cpu-icon"/></svg></span><strong>Y86-64</strong><span class="brand-divider"></span><span class="subtitle">CPU Simulator</span></div><div class="status" id="status"><span class="dot"></span><span id="statusText">No program loaded</span></div></header>
+<main class="workspace">
+<section class="program panel">
+<div class="program-head"><div class="file-info"><svg><use href="#file-icon"/></svg><strong id="fileName">Program</strong><span class="file-description">Y86-64 object program</span></div><div class="tools"><button id="upload" class="open-file" title="Open a new .yo file (resets the current session)" aria-label="Open New File"><svg><use href="#upload-icon"/></svg><span>Open New File</span></button><button id="edit" title="Edit program" aria-label="Edit program" disabled><svg><use href="#edit-icon"/></svg></button></div><input id="fileInput" type="file" accept=".yo" hidden></div>
+<div class="code-area" id="codeArea"><div id="empty" class="empty"><img src="/cat.png" alt="A little grey and white cat"><h2>Upload a program</h2><p>Choose a Y86-64 object file to begin.</p><button id="emptyUpload" class="primary"><svg><use href="#upload-icon"/></svg> Open .yo file</button></div><div id="listing" class="listing" hidden><div class="code-scroll" id="codeScroll"><table class="code-table"><thead><tr><th>LN</th><th>ADDRESS</th><th>MACHINE CODE</th><th>ASSEMBLY</th></tr></thead><tbody id="codeRows"></tbody></table></div><div class="code-legend" id="codeLegend"><span class="square"></span> Next instruction</div><form id="editorForm" class="inline-editor" hidden><div id="editError" class="error" role="alert" hidden></div><div class="editor-footer"><div class="editor-mode"><select id="editMode" aria-label="Edit mode"><option value="assembly">Assembly</option><option value="object">Object code (.yo)</option></select></div><p class="editor-note">Enter: insert · Ctrl+Backspace: delete line · Addresses/bytes update on Apply</p><div class="editor-actions"><button id="cancelEditor" type="button">Cancel</button><button id="applyEditor" class="primary" type="submit"><svg><use href="#rerun-icon"/></svg> Apply &amp; Pause</button></div></div></form></div></div>
+<div class="flow"><h2>Control Flow</h2><div class="flow-grid"><div><label>FROM</label><div><span id="flowFrom" class="flow-address">—</span><small id="fromLine"></small></div></div><div><label>TO</label><div><span id="flowTo" class="flow-address">—</span><small id="toLine"></small></div></div><div><label>CONTROL FLOW</label><div id="flowType">—</div></div></div></div>
+</section>
+<aside class="state-column">
+<section class="panel cpu-panel"><div class="panel-head"><h2>CPU State</h2><span class="changed-legend"><i></i> Changed this step</span></div><div class="cpu-summary"><div class="pc-cell"><label>PC</label><div id="pc" class="pc">—</div></div><div><label>STAT</label><div id="stat" class="stat">—</div></div><div><label>ZF</label><div class="cc" id="zf">—</div></div><div><label>SF</label><div class="cc" id="sf">—</div></div><div><label>OF</label><div class="cc" id="of">—</div></div></div></section>
+<section class="panel registers"><div class="panel-head"><h2>Registers</h2><small id="regCount">—</small></div><div class="reg-table scroll"><table><thead><tr><th>REGISTER</th><th>64-BIT VALUE</th></tr></thead><tbody id="registerRows"></tbody></table><button id="zeros" class="zeros" aria-expanded="false" hidden><svg><use href="#chevron-icon"/></svg><span id="zeroCount"></span><span class="zero-value">0x0</span></button><table id="zeroTable" hidden><tbody id="zeroRows"></tbody></table></div></section>
+<section class="panel memory"><div class="panel-head"><h2>Memory</h2><small>64-bit words</small></div><div class="scroll"><table><thead><tr><th>ADDRESS</th><th>VALUE</th></tr></thead><tbody id="memoryRows"></tbody></table></div><div class="mem-legend">Non-zero memory only</div></section>
+</aside>
+<section class="panel controls"><div class="buttons"><button id="start" title="Initial state" aria-label="Initial state"><svg><use href="#start-icon"/></svg></button><button id="previous" title="Previous step" aria-label="Previous step"><svg><use href="#previous-icon"/></svg></button><button id="next" class="primary" title="Next step" aria-label="Next step"><svg><use href="#next-icon"/></svg></button><button id="end" title="Run to end" aria-label="Run to end"><svg><use href="#end-icon"/></svg></button><button id="play" title="Auto run" aria-label="Auto run"><svg><use href="#play-icon"/></svg></button><button id="pause" title="Pause" aria-label="Pause"><svg><use href="#pause-icon"/></svg></button><button id="rewind" title="Re-execute from current step" aria-label="Re-execute from current step"><svg><use href="#rerun-icon"/></svg></button></div><div class="step-control"><label for="stepInput">Current step</label><input id="stepInput" type="number" min="0" value="0" step="1" aria-label="Jump to recorded step"><span id="stepTotal">/ 0</span><small>Jump to any recorded step</small></div><div class="interval-control"><label for="interval">Auto-run interval</label><div class="seconds"><input id="interval" type="number" min="0.05" max="60" step="0.1" value="0.5"><span>s</span></div><small>seconds</small></div></section>
+</main>
+
+<output id="message" class="toast" role="alert" hidden></output>
+<script src="/app.js"></script>
+</body></html>
