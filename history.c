@@ -207,9 +207,9 @@ int history_restore(const History *history,size_t target,CPU *out){
     size_t checkpoint_index=target/history->interval;
     CPU restored=history->checkpoints[checkpoint_index].state;
     size_t start=history->checkpoints[checkpoint_index].step;
-    for(int i=start;i<target;i++){
+    for(size_t i=start;i<target;i++){
         steprecord record=history->steps[i];
-        for(int k=0;k<record.change_count;k++){
+        for(size_t k=0;k<record.change_count;k++){
             apply_change(&restored,history->changes[record.change_start+k]);
         }
         restored.pc=record.pc_after;
