@@ -162,7 +162,6 @@ static void dump_state(const CPU *cpu)
         printf("%s\"%s\":%" PRId64, i ? "," : "", names[i], signed_value(cpu->reg[i]));
     printf("},\"STAT\":%d}", cpu->stat);
 }
-
 void cpu_step(CPU *cpu){
     fetch(cpu);
         if (cpu->stat == AOK) {
@@ -173,22 +172,212 @@ void cpu_step(CPU *cpu){
             if (cpu->stat == AOK) update_pc(cpu);
 }}
 
-int main(void)
+static int parse_size(const char *text,size_t *out)
 {
-    CPU cpu = {0};
-    cpu.stat = AOK;
-    cpu.zf = 1;
-    cpu.icode = I_NOP;
-    cpu.rA = cpu.rB = RNONE;
-    if (load_program(&cpu, stdin) != 0) return 1;
-    puts("[");
-    int first = 1;
-    while (cpu.stat == AOK) {
-        cpu_step(&cpu);
-        if (!first) puts(",");
-        dump_state(&cpu);
-        first = 0;
+    if(text==NULL||out==NULL) return 0;
+    if(text[0]<'0'||text[0]>'9') return 0;
+    char *end;
+    errno=0;
+    uintmax_t value=strtoumax(text,&end,10);
+    if(errno!=0||*end!='\0'||value>SIZE_MAX)
+        return 0;
+    *out=(size_t)value;
+    return 1;
+}
+
+static int run_history_until_stop(History *history,CPU *cpu)
+{
+    if(history==NULL||cpu==NULL) return 0;
+    while(cpu->stat==AOK){
+        if(!history_execute_step(history,cpu))
+            return 0;
     }
-    puts("\n]");
-    return ferror(stdout) ? 1 : 0;
+    return 1;
+}
+
+static void print_hex(uint64_t value)
+{
+    printf("\"0x%016" PRIx64 "\"",value);
+}
+
+static void dump_history_cpu(const CPU *cpu)
+{
+    printf("{\"pc\":");
+    print_hex(cpu->pc);
+    printf(",\"stat\":%d",cpu->stat);
+    printf(",\"cc\":{\"zf\":%d,\"sf\":%d,\"of\":%d}",
+           cpu->zf,cpu->sf,cpu->of);
+    printf(",\"reg\":[");
+    for(size_t i=0;i<16;i++){
+        if(i>0) putchar(',');
+        print_hex(cpu->reg[i]);
+    }
+    printf("],\"fields\":{");
+    printf("\"icode\":%d,\"ifun\":%d,\"rA\":%d,\"rB\":%d,\"cnd\":%d",
+           cpu->icode,cpu->ifun,cpu->rA,cpu->rB,cpu->cnd);
+    printf(",\"valC\":");
+    print_hex(cpu->valC);
+    printf(",\"valP\":");
+    print_hex(cpu->valP);
+    printf(",\"valA\":");
+    print_hex(cpu->valA);
+    printf(",\"valB\":");
+    print_hex(cpu->valB);
+    printf(",\"valE\":");
+    print_hex(cpu->valE);
+    printf(",\"valM\":");
+    print_hex(cpu->valM);
+    printf("},\"memory\":{");
+    int first=1;
+    for(size_t i=0;i<MEM_SIZE;i++){
+        if(cpu->memory[i]==0)
+            continue;
+        if(!first)
+            putchar(',');
+        printf("\"%zu\":%u",i,(unsigned)cpu->memory[i]);
+        first=0;
+    }
+    printf("}}");
+}
+
+static void dump_history_step(const steprecord *record)
+{
+    printf("{\"step\":%zu",record->step);
+    printf(",\"icode\":%d",record->icode);
+    printf(",\"ifun\":%d",record->ifun);
+    printf(",\"flow_type\":%d",record->flow_type);
+    printf(",\"pc_before\":");
+    print_hex(record->pc_before);
+    printf(",\"pc_after\":");
+    print_hex(record->pc_after);
+    printf(",\"change_count\":%zu",record->change_count);
+    putchar('}');
+}
+
+static int output_history_result(const char *event,
+                                 const History *history,
+                                 const CPU *cpu,
+                                 size_t state_step,
+                                 size_t trace_start,
+                                 int include_trace)
+{
+    printf("{\"event\":\"%s\"",event);
+    printf(",\"step_count\":%zu",history->step_count);
+    printf(",\"interval\":%zu",history->interval);
+    printf(",\"state_step\":%zu",state_step);
+    if(include_trace){
+        printf(",\"from_step\":%zu",trace_start);
+        printf(",\"executed\":%zu",
+               history->step_count-trace_start);
+        printf(",\"steps\":[");
+        for(size_t i=trace_start;i<history->step_count;i++){
+            if(i>trace_start)
+                putchar(',');
+
+            dump_history_step(&history->steps[i]);
+        }
+        putchar(']');
+    }
+    printf(",\"state\":");
+    dump_history_cpu(cpu);
+    puts("}");
+    return fflush(stdout)==0&&!ferror(stdout);
+}
+
+static int output_history_error(const char *message)
+{
+    printf("{\"event\":\"error\",\"message\":\"%s\"}\n",message);
+    return fflush(stdout)==0&&!ferror(stdout);
+}
+
+static int run_history(CPU *cpu,size_t interval)
+{
+    History history;
+    if(!history_init(&history,interval)){
+        output_history_error("Initialization failed");
+        return 0;
+    }
+    if(!run_history_until_stop(&history,cpu)){
+        output_history_error("Execution failed");
+        history_destroy(&history);
+        return 0;
+    }
+    if(!output_history_result("ready",&history,cpu,
+                              history.step_count,0,1)){
+        history_destroy(&history);
+        return 0;
+    }
+    char *line=NULL;
+    size_t capacity=0;
+    char command[32];
+    char argument[64];
+    char extra[2];
+    int status;
+    int success=1;
+    while((status=read_line(&line,&capacity,stdin))>0){
+        int n=sscanf(line,"%31s %63s %1s",
+                     command,argument,extra);
+        if(n==1&&strcmp(command,"quit")==0){
+            puts("{\"event\":\"quit\"}");
+            if(fflush(stdout)!=0)
+                success=0;
+
+            break;
+        }
+        size_t target;
+        if(n!=2||!parse_size(argument,&target)
+               ||target>history.step_count){
+            if(!output_history_error("Invalid command or target")){
+                success=0;
+                break;
+            }
+            continue;
+        }
+        if(strcmp(command,"view")==0){
+            CPU restored;
+            if(!history_restore(&history,target,&restored)){
+                if(!output_history_error("Restore failed")){
+                    success=0;
+                    break;
+                }
+
+                continue;
+            }
+            if(!output_history_result("view",&history,
+                                      &restored,target,0,0)){
+                success=0;
+                break;
+            }
+        }
+        else if(strcmp(command,"rewind")==0){
+            if(!history_rewind(&history,cpu,target)){
+                if(!output_history_error("Rewind failed")){
+                    success=0;
+                    break;
+                }
+                continue;
+            }
+            if(!run_history_until_stop(&history,cpu)){
+                output_history_error("Execution failed");
+                success=0;
+                break;
+            }
+            if(!output_history_result("rewind",&history,cpu,
+                                      history.step_count,target,1)){
+                success=0;
+                break;
+            }
+        }
+        else{
+            if(!output_history_error("Unknown command")){
+                success=0;
+                break;
+            }
+        }
+    }
+    if(status<0||ferror(stdin)||ferror(stdout))
+        success=0;
+    free(line);
+    history_destroy(&history);
+    return success;
 }

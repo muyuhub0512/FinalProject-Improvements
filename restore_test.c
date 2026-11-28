@@ -65,6 +65,50 @@ static void test_restore(CPU initial,size_t interval)
 
     printf("PASS: interval=%zu, steps=%zu, checkpoints=%zu\n",
            interval,count,history.checkpoint_count);
+    
+           size_t targets[]={count,count/2,0,interval<=count?interval:0,0};
+
+assert(history_rewind(&history,&tracked,count+1)==0);
+compare_cpu(&tracked,&expected[count]);
+
+for(size_t t=0;t<sizeof(targets)/sizeof(targets[0]);t++){
+    size_t target=targets[t];
+
+    size_t expected_changes=0;
+    if(target>0){
+        expected_changes=history.steps[target-1].change_start
+                        +history.steps[target-1].change_count;
+    }
+
+    size_t step_capacity=history.step_capacity;
+    size_t change_capacity=history.change_capacity;
+    size_t checkpoint_capacity=history.checkpoint_capacity;
+
+    assert(history_rewind(&history,&tracked,target));
+
+    compare_cpu(&tracked,&expected[target]);
+
+    assert(history.step_count==target);
+    assert(history.change_count==expected_changes);
+    assert(history.checkpoint_count==target/interval+1);
+
+    assert(history.step_capacity==step_capacity);
+    assert(history.change_capacity==change_capacity);
+    assert(history.checkpoint_capacity==checkpoint_capacity);
+
+    for(size_t i=target;i<count;i++){
+        assert(history_execute_step(&history,&tracked));
+        assert(history.step_count==i+1);
+        compare_cpu(&tracked,&expected[i+1]);
+    }
+
+    for(size_t i=0;i<=count;i++){
+        assert(history_restore(&history,i,&restored));
+        compare_cpu(&restored,&expected[i]);
+    }
+}
+
+printf("PASS: Rewind and re-execution, interval=%zu\n",interval);
 
     history_destroy(&history);
 }
