@@ -5,6 +5,8 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include "history.h"
+
 
 uint64_t read_mem(CPU *cpu, uint64_t addr, unsigned size)
 {
@@ -24,10 +26,13 @@ void write_mem(CPU *cpu, uint64_t addr, unsigned size, uint64_t value)
         cpu->stat = ADR;
         return;
     }
-    for (unsigned i = 0; i < size; i++)
-        cpu->memory[addr + i] = (uint8_t)(value >> (8 * i));
+    for (unsigned i = 0; i < size; i++){
+        uint8_t old_value =cpu->memory[addr + i];
+        uint8_t new_value=(uint8_t)(value >> (8 * i));
+        history_record_memory(addr+i,old_value,new_value);
+        cpu->memory[addr+i]=new_value;
 }
-
+}
 int check_cond(const CPU *cpu, int ifun)
 {
     switch (ifun) {
@@ -158,6 +163,16 @@ static void dump_state(const CPU *cpu)
     printf("},\"STAT\":%d}", cpu->stat);
 }
 
+void cpu_step(CPU *cpu){
+    fetch(cpu);
+        if (cpu->stat == AOK) {
+            decode(cpu);
+            execute(cpu);
+            memory_stage(cpu);
+            write_back(cpu);
+            if (cpu->stat == AOK) update_pc(cpu);
+}}
+
 int main(void)
 {
     CPU cpu = {0};
@@ -170,13 +185,7 @@ int main(void)
     int first = 1;
     while (cpu.stat == AOK) {
         fetch(&cpu);
-        if (cpu.stat == AOK) {
-            decode(&cpu);
-            execute(&cpu);
-            memory_stage(&cpu);
-            write_back(&cpu);
-            if (cpu.stat == AOK) update_pc(&cpu);
-        }
+        cpu_step(&cpu);
         if (!first) puts(",");
         dump_state(&cpu);
         first = 0;

@@ -30,4 +30,6 @@ void memory_stage(CPU *cpu);
 void write_back(CPU *cpu);
 void update_pc(CPU *cpu);
 
+//封装单指令执行函数
+void cpu_step(CPU*cpu);
 #endif
